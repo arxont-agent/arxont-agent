@@ -1,0 +1,139 @@
+# Configuración de golangci-lint v2 para ARXONT (agente + backend).
+#
+# Decisiones de diseño:
+#
+#   1. Conjunto pequeño y de alto valor — `govet`, `errcheck`, `staticcheck`,
+#      `ineffassign`, `unused`, `bodyclose`. Detectan bugs reales sin generar
+#      ruido masivo de estilo.
+#
+#   2. `gosec` se habilita con exclusiones específicas para falsos positivos
+#      conocidos del proyecto (lecturas de archivos con rutas controladas
+#      por el operador, permisos 0644 en pasos intermedios del autoupdate).
+#
+#   3. Sin linters de estilo agresivos (revive, gocritic style-checks):
+#      bloquear PRs por nombrado en código existente es contra-productivo.
+#
+#   4. Carpetas `dist/`, `vendor/`, `graphify-out/`, `frontend/` quedan
+#      fuera para no analizar artefactos generados.
+#
+# Para correr localmente:
+#   golangci-lint run --config .golangci.yml ./...
+# Requiere Go 1.25+ (mismo que `go.mod`).
+
+version: "2"
+
+run:
+  # NOTA: go.mod del proyecto exige 1.25; en CI ese es el toolchain efectivo.
+  # Aquí dejamos 1.22 como "go directive" del linter para máxima
+  # compatibilidad con sandboxes locales que no tengan Go 1.25 instalado.
+  # No afecta a la compilación, solo a las features sintácticas que el
+  # linter espera (todas las usadas son ≤ 1.22).
+  go: "1.22"
+  modules-download-mode: readonly
+  tests: true
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - copyloopvar
+    - errcheck
+    - gosec
+    - govet
+    - ineffassign
+    - prealloc
+    - staticcheck
+    - unconvert
+    - unused
+    # NOTA: `misspell` está deshabilitado intencionalmente. El código y la
+    # documentación del agente están en español; misspell solo soporta
+    # diccionarios en inglés y genera ~60 falsos positivos por cada PR
+    # ("inventario", "corporativo", "comando", etc.).
+  settings:
+    errcheck:
+      # Funciones cuya devolución de error suele ser irrelevante. Si en el
+      # futuro se quiere endurecer SOC2/ISO27001, se quita esta exclusión
+      # y se trata caso por caso.
+      exclude-functions:
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (net.Conn).Close
+        - io.Copy
+        - fmt.Fprintln
+        - fmt.Fprintf
+        - fmt.Fprint
+        - encoding/json.Encoder.Encode
+    gosec:
+      excludes:
+        # G101: hardcoded credentials — falso positivo con strings que
+        # contienen "token" o "key" como parte de PATHS HTTP públicos
+        # (p.ej. `/api/v1/agent/refresh-token`).
+        - G101
+        # G104: errors not checked — solapado por errcheck con exclusiones finas.
+        - G104
+        # G115: integer overflow conversion — generalmente seguro en este
+        # código (timestamps, PIDs, deltas de tiempo). Una pasada dedicada
+        # de revisión manual atendería los pocos casos críticos.
+        - G115
+        # G201/G202: SQL formatting/concatenation — el backend usa estos
+        # patrones para componer fragmentos `WHERE` y `ORDER BY` dinámicos.
+        # TODOS los valores variables se pasan como `$N` (placeholders);
+        # las cadenas concatenadas son listas blancas de columnas o
+        # fragmentos `WHERE` ya pre-construidos con placeholders.
+        - G201
+        - G202
+        # G204: subprocess con tainted input — usado en `restartAgentProcess`
+        # con la ruta de `os.Executable()` controlada por el proceso mismo.
+        - G204
+        # G304: file path as taint — el agente lee paths controlados por
+        # el operador (env file, CA bundle, executable hash).
+        - G304
+        # G306: file permissions 0644 — usados en pasos intermedios del
+        # autoupdate; el archivo final queda con permisos restrictivos.
+        - G306
+    staticcheck:
+      checks:
+        - all
+        # SA1029: context.WithValue con tipos string — necesario para
+        # compatibilidad con `kardianos/service`.
+        - -SA1029
+        # ST1003: nombres con guion bajo — aparecen en headers HTTP
+        # ("X-Arxont-Key") y constantes legacy.
+        - -ST1003
+        # QF*: Quick Fixes (refactor sugerencias). No son bugs, son
+        # propuestas de estilo. Bloquear PRs por esto agrega ruido.
+        - -QF1003
+        - -QF1008
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      # Tests pueden hacer cosas que en producción serían dudosas:
+      # sobrescribir variables globales, usar http.DefaultClient, etc.
+      - path: _test\.go
+        linters:
+          - bodyclose
+          - errcheck
+          - gosec
+          - unused
+      # service_agent.go: Start/Stop tienen firma fija de `kardianos/service`.
+      - path: service_agent\.go
+        linters:
+          - ineffassign
+    paths:
+      - dist
+      - frontend/node_modules
+      - frontend/dist
+      - graphify-out
+      - third_party$
+      - builtin$
+      - examples$
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

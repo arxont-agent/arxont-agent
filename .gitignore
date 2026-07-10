@@ -1,0 +1,13 @@
+# Artefactos de build y caché local (no forman parte del código fuente)
+/bin/
+/.tools/
+/.gopath/
+/coverage*.out
+
+# Buffers SQLite del agente en ejecución local
+/arxont_cache.db
+/arxont_cache.db-wal
+/arxont_cache.db-shm
+/arxont_buffer.db
+/arxont_buffer.db-wal
+/arxont_buffer.db-shm
